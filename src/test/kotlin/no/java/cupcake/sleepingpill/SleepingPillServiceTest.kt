@@ -20,6 +20,7 @@ import no.java.cupcake.buildSleepingPillService
 import no.java.cupcake.buildSleepingPillServiceWithTicker
 import no.java.cupcake.fixedClock
 import no.java.cupcake.randomString
+import no.java.cupcake.withSingleTaskDispatcher
 import java.io.IOException
 import java.time.Clock
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -168,57 +169,66 @@ class SleepingPillServiceTest :
         }
 
         test("Past the TTL the cached value is served while one background refresh runs") {
-            val calls = ConcurrentLinkedQueue<String>()
-            val ticker = FakeTicker()
-            val service =
-                buildSleepingPillServiceWithTicker(
-                    client =
-                        buildClient(
-                            buildSleepingPillMockEngine("/sessions.json", "/public_config_2026.json") {
-                                calls.add(it.url.encodedPath)
-                            },
-                        ),
-                    ticker = ticker,
-                )
+            withSingleTaskDispatcher { dispatcher ->
+                val calls = ConcurrentLinkedQueue<String>()
+                val ticker = FakeTicker()
+                val service =
+                    buildSleepingPillServiceWithTicker(
+                        client =
+                            buildClient(
+                                buildSleepingPillMockEngine("/sessions.json", "/public_config_2026.json") {
+                                    calls.add(it.url.encodedPath)
+                                },
+                            ),
+                        ticker = ticker,
+                        dispatcher = dispatcher,
+                    )
 
-            val first = either { service.sessions(ConferenceId(CONFERENCE_2024_ID)) }.getOrNull()!!
+                val first = either { service.sessions(ConferenceId(CONFERENCE_2024_ID)) }.getOrNull()!!
 
-            ticker.advance(11.seconds)
+                ticker.advance(11.seconds)
 
-            either { service.sessions(ConferenceId(CONFERENCE_2024_ID)) }.getOrNull() shouldBe first
+                either { service.sessions(ConferenceId(CONFERENCE_2024_ID)) }.getOrNull() shouldBe first
 
-            eventually(5.seconds) { calls.sessionReads() shouldBe 2 }
+                eventually(5.seconds) { calls.sessionReads() shouldBe 2 }
 
-            repeat(5) { either { service.sessions(ConferenceId(CONFERENCE_2024_ID)) } }
+                repeat(5) { either { service.sessions(ConferenceId(CONFERENCE_2024_ID)) } }
 
-            calls.sessionReads() shouldBe 2
+                calls.sessionReads() shouldBe 2
+            }
         }
 
         test("A failed refresh keeps serving the cached value") {
-            val failing = AtomicBoolean(false)
-            val calls = ConcurrentLinkedQueue<String>()
-            val ticker = FakeTicker()
-            val healthy = buildSleepingPillMockEngine("/sessions.json", "/public_config_2026.json")
-            val engine =
-                MockEngine { request ->
-                    calls.add(request.url.encodedPath)
-                    if (failing.get()) {
-                        respond(content = "down", status = HttpStatusCode.ServiceUnavailable)
-                    } else {
-                        healthy.config.requestHandlers.first()(this, request)
+            withSingleTaskDispatcher { dispatcher ->
+                val failing = AtomicBoolean(false)
+                val calls = ConcurrentLinkedQueue<String>()
+                val ticker = FakeTicker()
+                val healthy = buildSleepingPillMockEngine("/sessions.json", "/public_config_2026.json")
+                val engine =
+                    MockEngine { request ->
+                        calls.add(request.url.encodedPath)
+                        if (failing.get()) {
+                            respond(content = "down", status = HttpStatusCode.ServiceUnavailable)
+                        } else {
+                            healthy.config.requestHandlers.first()(this, request)
+                        }
                     }
-                }
-            val service =
-                buildSleepingPillServiceWithTicker(client = buildClient(engine), ticker = ticker)
+                val service =
+                    buildSleepingPillServiceWithTicker(
+                        client = buildClient(engine),
+                        ticker = ticker,
+                        dispatcher = dispatcher,
+                    )
 
-            val first = either { service.sessions(ConferenceId(CONFERENCE_2024_ID)) }.getOrNull()!!
+                val first = either { service.sessions(ConferenceId(CONFERENCE_2024_ID)) }.getOrNull()!!
 
-            failing.set(true)
-            ticker.advance(11.seconds)
+                failing.set(true)
+                ticker.advance(11.seconds)
 
-            either { service.sessions(ConferenceId(CONFERENCE_2024_ID)) }.getOrNull() shouldBe first
-            eventually(5.seconds) { calls.sessionReads() shouldBe 2 }
-            either { service.sessions(ConferenceId(CONFERENCE_2024_ID)) }.getOrNull() shouldBe first
+                either { service.sessions(ConferenceId(CONFERENCE_2024_ID)) }.getOrNull() shouldBe first
+                eventually(5.seconds) { calls.sessionReads() shouldBe 2 }
+                either { service.sessions(ConferenceId(CONFERENCE_2024_ID)) }.getOrNull() shouldBe first
+            }
         }
 
         test("A timed out session fetch is an ApiError and warm-up carries on") {

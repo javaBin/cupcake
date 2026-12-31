@@ -18,7 +18,10 @@ import io.ktor.server.auth.AuthenticationContext
 import io.ktor.server.auth.AuthenticationProvider
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import no.java.cupcake.bring.BringService
 import no.java.cupcake.plugins.configureSerialization
@@ -164,21 +167,32 @@ fun buildSleepingPillService(
         cache = CacheSettings(ttlSeconds = TEST_CACHE_TTL_SECONDS),
     )
 
-// For cache tests that move the caches' clock forward
+// Runs the test body and anything else given the dispatcher one task at a time. Caffeine stamps a loaded entry's
+// write time in a callback on the completing thread, which otherwise races the test's next ticker.advance() and can
+// leave the entry too new to ever refresh.
+suspend fun withSingleTaskDispatcher(
+    dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
+    block: suspend (CoroutineDispatcher) -> Unit,
+) = withContext(dispatcher) { block(dispatcher) }
+
+// For cache tests that move the caches' clock forward; call it inside withSingleTaskDispatcher
 fun buildSleepingPillServiceWithTicker(
     client: HttpClient,
     ticker: Ticker,
+    dispatcher: CoroutineDispatcher,
 ): SleepingPillService =
     sleepingPillService(
         client = client,
         clock = fixedClock("2026-10-24"),
         cache = CacheSettings(ttlSeconds = TEST_CACHE_TTL_SECONDS, ticker = ticker),
+        dispatcher = dispatcher,
     )
 
 private fun sleepingPillService(
     client: HttpClient,
     clock: Clock,
     cache: CacheSettings,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ): SleepingPillService =
     SleepingPillService(
         client = client,
@@ -186,6 +200,7 @@ private fun sleepingPillService(
         cache = cache,
         maxPastYears = 3,
         clock = clock,
+        dispatcher = dispatcher,
     )
 
 fun buildBringService(
