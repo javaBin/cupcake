@@ -45,6 +45,37 @@
         "org.jetbrains.kotlinx:kotlinx-datetime"
       ],
       "allowedVersions": "!/-0\\.6\\.x-compat$/"
+    },
+    {
+      "description": "Kotlin libraries and compiler plugins must share a version; the monorepo preset misses the Gradle plugin ids",
+      "matchPackageNames": [
+        "org.jetbrains.kotlin:**",
+        "org.jetbrains.kotlin.**"
+      ],
+      "groupName": "kotlin monorepo"
+    },
+    {
+      "description": "Ktor libraries and the Ktor Gradle plugin release together",
+      "matchPackageNames": [
+        "io.ktor:**",
+        "io.ktor.plugin:**"
+      ],
+      "groupName": "ktor monorepo"
+    },
+    {
+      "description": "Build-only tooling; majors stay separate, and detekt is left out while it is alpha",
+      "matchDepNames": [
+        "com.autonomousapps.dependency-analysis",
+        "jacoco",
+        "net.researchgate.release",
+        "org.jmailen.kotlinter",
+        "se.ascp.gradle.gradle-versions-filter"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "build tooling"
     }
   ]
 }
